@@ -12,6 +12,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: NSApplicationDelegate Methods
 
     func applicationWillFinishLaunching(_ notification: Notification) {
+        // Show items that Ice may have left hidden if it didn't quit normally.
+        MenuBarSwitches.restore()
+
         guard let appState else {
             Logger.appDelegate.warning("Missing app state in applicationWillFinishLaunching")
             return
@@ -57,6 +60,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 appState.openPermissionsWindow()
             }
         }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        MenuBarSwitches.restore()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

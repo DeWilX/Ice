@@ -36,6 +36,10 @@ final class AdvancedSettingsManager: ObservableObject {
 
     @Published var showContextMenuOnRightClick = true
 
+    /// A Boolean value that indicates whether to hide items using macOS's own
+    /// menu bar switches, on macOS 27 and later.
+    @Published var usesMenuBarSwitches = false
+
     /// Storage for internal observers.
     private var cancellables = Set<AnyCancellable>()
 
@@ -60,6 +64,7 @@ final class AdvancedSettingsManager: ObservableObject {
         Defaults.ifPresent(key: .tempShowInterval, assign: &tempShowInterval)
         Defaults.ifPresent(key: .showAllSectionsOnUserDrag, assign: &showAllSectionsOnUserDrag)
         Defaults.ifPresent(key: .showContextMenuOnRightClick, assign: &showContextMenuOnRightClick)
+        Defaults.ifPresent(key: .usesMenuBarSwitches, assign: &usesMenuBarSwitches)
     }
 
     private func configureCancellables() {
@@ -111,6 +116,13 @@ final class AdvancedSettingsManager: ObservableObject {
             .receive(on: DispatchQueue.main)
             .sink { showAll in
                 Defaults.set(showAll, forKey: .showAllSectionsOnUserDrag)
+            }
+            .store(in: &c)
+
+        $usesMenuBarSwitches
+            .receive(on: DispatchQueue.main)
+            .sink { usesSwitches in
+                Defaults.set(usesSwitches, forKey: .usesMenuBarSwitches)
             }
             .store(in: &c)
 

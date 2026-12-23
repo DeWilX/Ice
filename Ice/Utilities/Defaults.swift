@@ -166,6 +166,8 @@ extension Defaults {
         case tempShowInterval = "TempShowInterval"
         case showAllSectionsOnUserDrag = "ShowAllSectionsOnUserDrag"
         case showContextMenuOnRightClick = "ShowContextMenuOnRightClick"
+        case usesMenuBarSwitches = "UsesMenuBarSwitches"
+        case menuBarSwitchesTurnedOff = "MenuBarSwitchesTurnedOff"
 
         // MARK: Menu Bar Appearance Settings
 

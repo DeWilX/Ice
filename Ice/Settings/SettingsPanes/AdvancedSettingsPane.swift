@@ -48,6 +48,11 @@ struct AdvancedSettingsPane: View {
                     tempShowIntervalSlider
                 }
             }
+            if NativeVisibilityManager.isEnabled {
+                IceSection("Experimental") {
+                    usesMenuBarSwitches
+                }
+            }
             IceSection("Permissions") {
                 allPermissions
             }
@@ -148,6 +153,23 @@ struct AdvancedSettingsPane: View {
     @ViewBuilder
     private var showContextMenuOnRightClick: some View {
         Toggle("Show context menu on right click", isOn: manager.bindings.showContextMenuOnRightClick)
+    }
+
+    @ViewBuilder
+    private var usesMenuBarSwitches: some View {
+        Toggle("Hide items using macOS's menu bar switches", isOn: manager.bindings.usesMenuBarSwitches)
+            .annotation("Keeps Notification Center and the microphone and camera indicator working while items are hidden. Requires Full Disk Access.")
+        if manager.usesMenuBarSwitches, !MenuBarSwitches.isAvailable {
+            IceLabeledContent {
+                Button("Open System Settings") {
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+            } label: {
+                Text("Grant Full Disk Access, then reopen Ice")
+            }
+        }
     }
 
     @ViewBuilder

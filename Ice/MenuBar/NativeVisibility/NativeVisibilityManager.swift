@@ -215,6 +215,15 @@ final class NativeVisibilityManager: ObservableObject {
 
     private var assertion: MenuBarClientCore.Assertion?
 
+    /// A Boolean value that indicates whether items are hidden using macOS's
+    /// menu bar switches instead of a restriction.
+    private var isUsingSwitches = false
+
+    /// A Boolean value that indicates whether items are hidden.
+    private var isHiding: Bool {
+        assertion != nil || isUsingSwitches
+    }
+
     /// The most recent layout. Only read fresh while nothing is hidden, as
     /// hidden items report stale positions.
     private var layout: Layout?
@@ -262,6 +271,18 @@ final class NativeVisibilityManager: ObservableObject {
         }
         .store(in: &cancellables)
 
+        appState.settingsManager.advancedSettingsManager.$usesMenuBarSwitches
+            .removeDuplicates()
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self, isHiding else {
+                    return
+                }
+                update()
+            }
+            .store(in: &cancellables)
+
         // Each restriction allows the apps that were running when it was made,
         // so an app launched later would be hidden wherever its items are. The
         // workspace's launch notification isn't posted for agent apps, which
@@ -273,7 +294,7 @@ final class NativeVisibilityManager: ObservableObject {
             .dropFirst()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] change in
-                guard let self, assertion != nil else {
+                guard let self, isHiding else {
                     return
                 }
                 update()
@@ -361,7 +382,7 @@ final class NativeVisibilityManager: ObservableObject {
                 try? await Task.sleep(for: .seconds(delay))
                 guard
                     let self,
-                    assertion != nil,
+                    isHiding,
                     layout != nil,
                     let appState,
                     let hiddenFrame = appState.menuBarManager.section(withName: .hidden)?.controlItem.windowFrame
@@ -425,7 +446,7 @@ final class NativeVisibilityManager: ObservableObject {
     /// Reads the current layout, or returns the cached one if items are
     /// currently hidden.
     private func withLayout(alwaysHiddenEnabled: Bool, body: @escaping (Layout?) -> Void) {
-        if assertion != nil || usesCachedLayoutOnce, let layout {
+        if isHiding || usesCachedLayoutOnce, let layout {
             usesCachedLayoutOnce = false
             return body(layout)
         }
@@ -513,6 +534,22 @@ final class NativeVisibilityManager: ObservableObject {
         generation += 1
         let generation = generation
         let hidden = Set(hiddenBundles).subtracting([Constants.bundleIdentifier]).subtracting(temporarilyShown)
+
+        if appState?.settingsManager.advancedSettingsManager.usesMenuBarSwitches == true {
+            do {
+                let missing = try MenuBarSwitches.turnOff(hidden)
+                isUsingSwitches = true
+                assertion?.invalidate()
+                assertion = nil
+                Logger.nativeVisibility.info("Turned off items of \(hidden.sorted()), no switch for \(missing.sorted())")
+                return
+            } catch {
+                // Fall back to the restriction, e.g. without Full Disk Access.
+                Logger.nativeVisibility.error("Not using menu bar switches: \(error.localizedDescription)")
+            }
+        }
+        turnOnSwitches()
+
         let running = NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier)
         let allowed = Set(running + [Constants.bundleIdentifier]).subtracting(hidden).sorted()
         MenuBarClientCore.activate(
@@ -543,6 +580,14 @@ final class NativeVisibilityManager: ObservableObject {
         generation += 1
         assertion?.invalidate()
         assertion = nil
+        turnOnSwitches()
+    }
+
+    private func turnOnSwitches() {
+        if isUsingSwitches {
+            isUsingSwitches = false
+            MenuBarSwitches.restore()
+        }
     }
 
     /// The bundle identifiers of the apps whose items are in the given section,
