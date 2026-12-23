@@ -315,9 +315,7 @@ final class MenuBarManager: ObservableObject {
         let displayBounds = CGDisplayBounds(displayID)
 
         guard
-            let menuBar = try? systemWideElement.elementAtPosition(Float(displayBounds.origin.x), Float(displayBounds.origin.y)),
-            let role = try? menuBar.role(),
-            role == .menuBar,
+            let menuBar = getApplicationMenuBar(at: displayBounds.origin),
             let items: [UIElement] = try? menuBar.arrayAttribute(.children)?.filter({ (try? $0.attribute(.enabled)) == true })
         else {
             return nil
@@ -345,6 +343,25 @@ final class MenuBarManager: ObservableObject {
         }
 
         return applicationMenuFrame
+    }
+
+    /// Returns the menu bar element of the application that owns the menu bar.
+    private func getApplicationMenuBar(at point: CGPoint) -> UIElement? {
+        if
+            let element = try? systemWideElement.elementAtPosition(Float(point.x), Float(point.y)),
+            (try? element.role()) == .menuBar
+        {
+            return element
+        }
+        // On macOS 27, the element in the corner of the screen can be a window of the
+        // application instead, e.g. in Chrome, so ask the application for its menu bar.
+        guard
+            let runningApplication = NSWorkspace.shared.menuBarOwningApplication,
+            let application = Application(runningApplication)
+        else {
+            return nil
+        }
+        return try? application.attribute(.menuBar)
     }
 
     /// Shows the right-click menu.
