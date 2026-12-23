@@ -237,9 +237,12 @@ final class NativeVisibilityManager: ObservableObject {
 
     private var retryTask: Task<Void, Never>?
 
-    /// A Boolean value that indicates whether the layout was read since every item
-    /// was shown, and nothing has moved since.
+    /// A Boolean value that indicates whether no items were added or moved since the
+    /// layout was read, so that it can be used without reading it again.
     private var isLayoutCurrent = false
+
+    /// Incremented whenever items were added or moved.
+    private var layoutChangeCount = 0
 
     private var layoutPreparationTask: Task<Void, Never>?
 
@@ -280,6 +283,15 @@ final class NativeVisibilityManager: ObservableObject {
             self?.update()
         }
         .store(in: &cancellables)
+
+        appState.settingsManager.advancedSettingsManager.$enableAlwaysHiddenSection
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in
+                // The sections have changed, so the last layout can't be used.
+                self?.prepareLayout(afterChange: true)
+            }
+            .store(in: &cancellables)
 
         appState.settingsManager.advancedSettingsManager.$usesMenuBarSwitches
             .removeDuplicates()
@@ -322,7 +334,7 @@ final class NativeVisibilityManager: ObservableObject {
                     return
                 }
                 guard isHiding else {
-                    prepareLayout()
+                    prepareLayout(afterChange: true)
                     return
                 }
                 if isUsingSwitches {
@@ -345,7 +357,7 @@ final class NativeVisibilityManager: ObservableObject {
                 }
                 lastControlItemMove = Date()
                 // Control items also move when items are hidden.
-                if isLayoutCurrent, hiddenSection?.controlItem.state == .showItems {
+                if hiddenSection?.controlItem.state == .showItems {
                     prepareLayout()
                 }
             }
@@ -497,9 +509,13 @@ final class NativeVisibilityManager: ObservableObject {
     /// Reads the layout while every item is shown, so that it doesn't need to be read
     /// once items should be hidden.
     ///
-    /// Call this method whenever something in the menu bar may have moved.
-    func prepareLayout() {
-        isLayoutCurrent = false
+    /// - Parameter afterChange: A Boolean value that indicates whether items were added
+    ///   or moved, which means that the last layout can't be used until this one is read.
+    func prepareLayout(afterChange: Bool = false) {
+        if afterChange {
+            isLayoutCurrent = false
+            layoutChangeCount += 1
+        }
         layoutPreparationTask?.cancel()
         layoutPreparationTask = Task { [weak self] in
             // Give the menu bar some time to settle.
@@ -515,22 +531,17 @@ final class NativeVisibilityManager: ObservableObject {
             else {
                 return
             }
-            let preparationTask = layoutPreparationTask
             withLayout(
-                alwaysHiddenEnabled: appState.settingsManager.advancedSettingsManager.enableAlwaysHiddenSection
-            ) { [weak self] layout in
-                guard let self, layout != nil, layoutPreparationTask == preparationTask, preparationTask?.isCancelled == false else {
-                    return
-                }
-                isLayoutCurrent = true
-            }
+                alwaysHiddenEnabled: appState.settingsManager.advancedSettingsManager.enableAlwaysHiddenSection,
+                ignoringCache: true
+            ) { _ in }
         }
     }
 
     /// Reads the current layout, or returns the cached one if items are
     /// currently hidden.
-    private func withLayout(alwaysHiddenEnabled: Bool, body: @escaping (Layout?) -> Void) {
-        if isHiding || usesCachedLayoutOnce || isLayoutCurrent, let layout {
+    private func withLayout(alwaysHiddenEnabled: Bool, ignoringCache: Bool = false, body: @escaping (Layout?) -> Void) {
+        if !ignoringCache, isHiding || usesCachedLayoutOnce || isLayoutCurrent, let layout {
             usesCachedLayoutOnce = false
             return body(layout)
         }
@@ -578,6 +589,7 @@ final class NativeVisibilityManager: ObservableObject {
         }
 
         let captureTarget = Self.captureTarget(for: appState.menuBarManager.section(withName: .hidden)?.controlItem.window?.screen)
+        let changeCount = layoutChangeCount
 
         Task.detached(priority: .userInitiated) {
             let (inventory, images) = await Self.capturedInventory(of: apps, target: captureTarget)
@@ -604,6 +616,7 @@ final class NativeVisibilityManager: ObservableObject {
                 )
                 self.layout = layout
                 self.itemRecords = records(for: inventory, images: images, scale: captureTarget?.scale ?? 1)
+                isLayoutCurrent = changeCount == layoutChangeCount
                 let isFirstRead = !hasReadLayout
                 hasReadLayout = true
                 lastWarning = nil
@@ -626,7 +639,6 @@ final class NativeVisibilityManager: ObservableObject {
     /// The new restriction is activated before the old one is dropped, so
     /// switching between restrictions never flashes the whole menu bar.
     private func activate(hiding hiddenBundles: [String]) {
-        isLayoutCurrent = false
         layoutPreparationTask?.cancel()
         generation += 1
         let generation = generation
@@ -706,6 +718,8 @@ final class NativeVisibilityManager: ObservableObject {
             app != .current && app.bundleIdentifier.map(bundleIdentifiers.contains) ?? false
         }
         isSuspended = true
+        isLayoutCurrent = false
+        layoutChangeCount += 1
         update()
         defer {
             Task {

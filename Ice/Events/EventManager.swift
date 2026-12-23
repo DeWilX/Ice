@@ -320,7 +320,7 @@ extension EventManager {
             isDraggingMenuBarItem = false
             // The item may have been dropped in another section, so read the sections again.
             if NativeVisibilityManager.isEnabled {
-                appState.menuBarManager.nativeVisibilityManager.prepareLayout()
+                appState.menuBarManager.nativeVisibilityManager.prepareLayout(afterChange: true)
             }
         }
     }
@@ -343,7 +343,7 @@ extension EventManager {
 
         // Items move out of the way while dragging.
         if NativeVisibilityManager.isEnabled {
-            appState.menuBarManager.nativeVisibilityManager.prepareLayout()
+            appState.menuBarManager.nativeVisibilityManager.prepareLayout(afterChange: true)
         }
 
         // Don't continue if the setting to show the sections is disabled.
