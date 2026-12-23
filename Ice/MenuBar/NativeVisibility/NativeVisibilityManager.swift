@@ -541,8 +541,10 @@ final class NativeVisibilityManager: ObservableObject {
             let iceIconFrame = appState.menuBarManager.section(withName: .visible)?.controlItem.windowFrame,
             let hiddenFrame = appState.menuBarManager.section(withName: .hidden)?.controlItem.windowFrame,
             // The control items are always ordered with the Ice icon on the right. Their
-            // widths change when items are hidden, so they may overlap for a moment.
-            hiddenFrame.midX < iceIconFrame.midX
+            // widths change when items are hidden, so they may overlap for a moment. At
+            // launch, though, they overlap at the edge of the screen until they're placed.
+            hasReadLayout ? hiddenFrame.midX < iceIconFrame.midX : hiddenFrame.maxX <= iceIconFrame.minX + 1,
+            !NSScreen.screens.contains(where: { $0.frame.minX == iceIconFrame.minX || $0.frame.minX == hiddenFrame.minX })
         else {
             return body(nil)
         }
