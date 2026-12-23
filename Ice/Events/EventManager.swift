@@ -22,6 +22,10 @@ final class EventManager {
     /// user is about to drag a menu bar item.
     private var isShowingSectionsForDrag = false
 
+    /// A Boolean value that indicates whether to hide the sections after a drag, which
+    /// is the case if they were hidden before it.
+    private var hidesSectionsAfterDrag = false
+
     /// A task that shows the sections before a drag.
     private var showForDragTask: Task<Void, Never>?
 
@@ -375,16 +379,27 @@ extension EventManager {
             let appState,
             appState.settingsManager.advancedSettingsManager.showAllSectionsOnUserDrag,
             !isShowingSectionsForDrag,
-            isMouseInsideMenuBar,
-            appState.menuBarManager.sections.contains(where: { $0.controlItem.state == .hideItems && $0.isEnabled })
+            NSEvent.pressedMouseButtons == 0,
+            isMouseInsideMenuBar
         else {
             return
         }
+        let sections = appState.menuBarManager.sections.filter { $0.isEnabled }
+        let isHidingItems = sections.contains { $0.controlItem.state == .hideItems }
+        guard isHidingItems || sections.contains(where: { !$0.controlItem.isVisible }) else {
+            return
+        }
+        hidesSectionsAfterDrag = isHidingItems
         isShowingSectionsForDrag = true
         showForDragTask = Task {
             // The key may be part of a keyboard shortcut.
-            try? await Task.sleep(for: .milliseconds(100))
+            try? await Task.sleep(for: .milliseconds(50))
             guard !Task.isCancelled else {
+                return
+            }
+            guard NSEvent.pressedMouseButtons == 0 else {
+                // The drag has started already, so leave the menu bar alone.
+                isShowingSectionsForDrag = false
                 return
             }
             showAllSectionsForDrag()
@@ -396,7 +411,7 @@ extension EventManager {
         guard let appState else {
             return
         }
-        for section in appState.menuBarManager.sections {
+        for section in appState.menuBarManager.sections where section.isEnabled {
             // Setting either property lays out the menu bar again, so only do so if needed.
             if section.controlItem.state != .showItems {
                 section.controlItem.state = .showItems
@@ -420,7 +435,17 @@ extension EventManager {
             }
             hideAfterDragTask = nil
             isShowingSectionsForDrag = false
-            appState?.menuBarManager.section(withName: .hidden)?.hide()
+            guard let appState else {
+                return
+            }
+            if hidesSectionsAfterDrag {
+                appState.menuBarManager.section(withName: .hidden)?.hide()
+            } else if !appState.settingsManager.advancedSettingsManager.showSectionDividers {
+                for section in appState.menuBarManager.sections
+                where section.controlItem.isSectionDivider && section.controlItem.state == .showItems {
+                    section.controlItem.isVisible = false
+                }
+            }
         }
     }
 
@@ -448,8 +473,12 @@ extension EventManager {
             appState.menuBarManager.nativeVisibilityManager.prepareLayout(afterChange: true)
         }
 
-        // Don't continue if the setting to show the sections is disabled.
-        guard appState.settingsManager.advancedSettingsManager.showAllSectionsOnUserDrag else {
+        // Don't continue if the setting to show the sections is disabled. On macOS 27,
+        // they're shown before the drag starts.
+        guard
+            !NativeVisibilityManager.isEnabled,
+            appState.settingsManager.advancedSettingsManager.showAllSectionsOnUserDrag
+        else {
             return
         }
 
