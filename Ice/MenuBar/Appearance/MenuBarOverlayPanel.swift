@@ -72,6 +72,26 @@ final class MenuBarOverlayPanel: NSPanel {
     /// The context that manages panel update tasks.
     private let updateTaskContext = UpdateTaskContext()
 
+    /// When the desktop wallpaper was last captured, in system uptime seconds.
+    private var lastWallpaperCapture: TimeInterval?
+
+    /// The wallpaper's signature when it was last captured or checked.
+    private var lastWallpaperSignature: String?
+
+    /// When the wallpaper's signature last changed, in system uptime seconds.
+    private var lastWallpaperSignatureChange: TimeInterval?
+
+    /// A Boolean value that indicates whether a wallpaper update was skipped
+    /// and should be retried by the next check.
+    private var needsWallpaperRetry = false
+
+    /// The number of wallpaper updates requested, used to tell a new request
+    /// from one that was already handled.
+    private var wallpaperRequestCount = 0
+
+    /// The value of ``wallpaperRequestCount`` at the last capture.
+    private var capturedWallpaperRequestCount = 0
+
     /// The shared app state.
     private(set) weak var appState: AppState?
 
@@ -118,12 +138,12 @@ final class MenuBarOverlayPanel: NSPanel {
                 guard let self else {
                     return
                 }
+                // Capture once early, and once after the change has settled.
                 updateTaskContext.setTask(for: .desktopWallpaper, timeout: .seconds(5)) {
-                    while true {
-                        try Task.checkCancellation()
-                        self.insertUpdateFlag(.desktopWallpaper)
-                        try await Task.sleep(for: .seconds(1))
-                    }
+                    try await Task.sleep(for: .milliseconds(500))
+                    self.insertUpdateFlag(.desktopWallpaper)
+                    try await Task.sleep(for: .seconds(2))
+                    self.insertUpdateFlag(.desktopWallpaper)
                 }
             }
             .store(in: &c)
@@ -189,14 +209,35 @@ final class MenuBarOverlayPanel: NSPanel {
         }
         .store(in: &c)
 
-        // Continually update the desktop wallpaper. Ideally, we would set up an observer
-        // for a wallpaper change notification, but macOS doesn't post one anymore.
+        // Continually check for wallpaper changes. Ideally, we would set up an observer
+        // for a wallpaper change notification, but macOS doesn't post one anymore. Every
+        // capture leaks memory in WindowServer, so only capture when something changed.
+        lastWallpaperSignature = wallpaperSignature()
         Timer.publish(every: 5, on: .main, in: .default)
             .autoconnect()
             .sink { [weak self] _ in
-                self?.insertUpdateFlag(.desktopWallpaper)
+                self?.checkForWallpaperChange()
             }
             .store(in: &c)
+
+        // Updates are skipped while the screen is locked, so update after waking or
+        // unlocking. The long timer catches dynamic wallpapers, whose signature is constant.
+        Publishers.Merge3(
+            NSWorkspace.shared.notificationCenter
+                .publisher(for: NSWorkspace.didWakeNotification)
+                .mapToVoid(),
+            DistributedNotificationCenter.default()
+                .publisher(for: Notification.Name("com.apple.screenIsUnlocked"))
+                .mapToVoid(),
+            Timer.publish(every: 1800, on: .main, in: .default)
+                .autoconnect()
+                .mapToVoid()
+        )
+        .debounce(for: 1, scheduler: DispatchQueue.main)
+        .sink { [weak self] in
+            self?.insertUpdateFlag(.desktopWallpaper)
+        }
+        .store(in: &c)
 
         Timer.publish(every: 10, on: .main, in: .default)
             .autoconnect()
@@ -229,6 +270,9 @@ final class MenuBarOverlayPanel: NSPanel {
                 }
                 let windows = WindowInfo.getOnScreenWindows()
                 guard let owningDisplay = self.validate(for: .updates, with: windows) else {
+                    if flags.contains(.desktopWallpaper) {
+                        needsWallpaperRetry = true
+                    }
                     return
                 }
                 performUpdates(for: flags, windows: windows, display: owningDisplay)
@@ -248,7 +292,45 @@ final class MenuBarOverlayPanel: NSPanel {
 
     /// Inserts the given update flag into the panel's current list of update flags.
     private func insertUpdateFlag(_ flag: UpdateFlag) {
+        if flag == .desktopWallpaper {
+            wallpaperRequestCount += 1
+        }
         updateFlags.insert(flag)
+    }
+
+    /// Updates the wallpaper if it changed, or if an earlier update was skipped.
+    private func checkForWallpaperChange() {
+        let signature = wallpaperSignature()
+        guard signature != lastWallpaperSignature else {
+            if needsWallpaperRetry {
+                insertUpdateFlag(.desktopWallpaper)
+            }
+            return
+        }
+        lastWallpaperSignature = signature
+        insertUpdateFlag(.desktopWallpaper)
+
+        // The wallpaper cross-fades, so capture again once it has settled, unless
+        // it's changing in quick succession.
+        let now = ProcessInfo.processInfo.systemUptime
+        if lastWallpaperSignatureChange.map({ now - $0 > 10 }) ?? true {
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(2))
+                self?.insertUpdateFlag(.desktopWallpaper)
+            }
+        }
+        lastWallpaperSignatureChange = now
+    }
+
+    /// Returns a string that changes with the owning screen's wallpaper, without
+    /// capturing the screen.
+    private func wallpaperSignature() -> String {
+        let url = NSWorkspace.shared.desktopImageURL(for: owningScreen)?.absoluteString ?? ""
+        let options = (NSWorkspace.shared.desktopImageOptions(for: owningScreen) ?? [:])
+            .map { "\($0.key.rawValue)=\($0.value)" }
+            .sorted()
+            .joined(separator: ",")
+        return url + "|" + options
     }
 
     /// Performs validation for the given validation kind. Returns the panel's
@@ -292,12 +374,32 @@ final class MenuBarOverlayPanel: NSPanel {
     /// Stores the area of the desktop wallpaper that is under the menu bar
     /// of the given display.
     private func updateDesktopWallpaper(for display: CGDirectDisplayID, with windows: [WindowInfo]) {
+        // A panel that was replaced after a screen change may still get a late update.
+        guard appState?.appearanceManager.overlayPanels.contains(self) == true else {
+            return
+        }
         guard
             let wallpaperWindow = WindowInfo.getWallpaperWindow(from: windows, for: display),
             let menuBarWindow = WindowInfo.getMenuBarWindow(from: windows, for: display)
         else {
+            needsWallpaperRetry = true
             return
         }
+
+        // Collapse requests in quick succession. One that's newer than the last capture
+        // may be for an actual change, so leave it for the next check.
+        let now = ProcessInfo.processInfo.systemUptime
+        if let lastWallpaperCapture, now - lastWallpaperCapture < 1 {
+            if wallpaperRequestCount != capturedWallpaperRequestCount {
+                needsWallpaperRetry = true
+            }
+            return
+        }
+        lastWallpaperCapture = now
+        capturedWallpaperRequestCount = wallpaperRequestCount
+        needsWallpaperRetry = false
+        lastWallpaperSignature = wallpaperSignature()
+
         let wallpaper = ScreenCapture.captureWindow(wallpaperWindow.windowID, screenBounds: menuBarWindow.frame)
         if desktopWallpaper?.dataProvider?.data != wallpaper?.dataProvider?.data {
             desktopWallpaper = wallpaper
@@ -343,6 +445,7 @@ final class MenuBarOverlayPanel: NSPanel {
         setFrame(newFrame, display: false)
         orderFrontRegardless()
 
+        wallpaperRequestCount += 1
         updateFlags = [.applicationMenuFrame, .desktopWallpaper]
 
         if !appState.menuBarManager.isMenuBarHiddenBySystem {

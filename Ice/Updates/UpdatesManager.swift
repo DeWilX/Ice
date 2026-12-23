@@ -99,6 +99,12 @@ extension UpdatesManager: @preconcurrency SPUUpdaterDelegate {
         }
         appState.userNotificationManager.requestAuthorization()
     }
+
+    func updaterShouldPromptForPermissionToCheck(forUpdates updater: SPUUpdater) -> Bool {
+        // Sparkle's windows don't respond to clicks while Ice is inactive.
+        NSApp.activate()
+        return true
+    }
 }
 
 // MARK: UpdatesManager: SPUStandardUserDriverDelegate
@@ -124,6 +130,9 @@ extension UpdatesManager: @preconcurrency SPUStandardUserDriverDelegate {
         guard let appState else {
             return
         }
+        if handleShowingUpdate {
+            NSApp.activate()
+        }
         if !state.userInitiated {
             appState.userNotificationManager.addRequest(
                 with: .updateCheck,
@@ -131,6 +140,10 @@ extension UpdatesManager: @preconcurrency SPUStandardUserDriverDelegate {
                 body: "Version \(update.displayVersionString) is now available"
             )
         }
+    }
+
+    func standardUserDriverWillShowModalAlert() {
+        NSApp.activate()
     }
 
     func standardUserDriverDidReceiveUserAttention(forUpdate update: SUAppcastItem) {

@@ -60,6 +60,9 @@ enum ScreenCapture {
     ///   - windowIDs: The identifiers of the windows to capture.
     ///   - screenBounds: The bounds to capture. Pass `nil` to capture the minimum rectangle that encloses the windows.
     ///   - option: Options that specify the image to be captured.
+    ///
+    /// - Important: Every call leaks memory in WindowServer that is only freed when it
+    ///   restarts, so don't call this function on a short repeating timer.
     static func captureWindows(_ windowIDs: [CGWindowID], screenBounds: CGRect? = nil, option: CGWindowImageOption = []) -> CGImage? {
         let pointer = UnsafeMutablePointer<UnsafeRawPointer?>.allocate(capacity: windowIDs.count)
         for (index, windowID) in windowIDs.enumerated() {

@@ -26,9 +26,11 @@ final class IceBarColorManager: ObservableObject {
         if let iceBarPanel {
             iceBarPanel.publisher(for: \.screen)
                 .receive(on: DispatchQueue.main)
-                .sink { [weak self] screen in
+                .sink { [weak self, weak iceBarPanel] screen in
                     guard
                         let self,
+                        let iceBarPanel,
+                        iceBarPanel.isVisible,
                         let screen,
                         screen == .main
                     else {
@@ -56,7 +58,9 @@ final class IceBarColorManager: ObservableObject {
             }
             .store(in: &c)
 
-            Publishers.Merge4(
+            // Every capture leaks memory in WindowServer, so only capture while the
+            // panel is visible, and when something that affects the color changes.
+            Publishers.Merge3(
                 NSWorkspace.shared.notificationCenter
                     .publisher(for: NSWorkspace.activeSpaceDidChangeNotification)
                     .mapToVoid(),
@@ -65,9 +69,6 @@ final class IceBarColorManager: ObservableObject {
                     .mapToVoid(),
                 DistributedNotificationCenter.default()
                     .publisher(for: DistributedNotificationCenter.interfaceThemeChangedNotification)
-                    .mapToVoid(),
-                Timer.publish(every: 5, on: .main, in: .default)
-                    .autoconnect()
                     .mapToVoid()
             )
             .receive(on: DispatchQueue.main)
@@ -75,15 +76,14 @@ final class IceBarColorManager: ObservableObject {
                 guard
                     let self,
                     let iceBarPanel,
+                    iceBarPanel.isVisible,
                     let screen = iceBarPanel.screen,
                     screen == .main
                 else {
                     return
                 }
                 updateWindowImage(for: screen)
-                if iceBarPanel.isVisible {
-                    updateColorInfo(with: iceBarPanel.frame, screen: screen)
-                }
+                updateColorInfo(with: iceBarPanel.frame, screen: screen)
             }
             .store(in: &c)
         }

@@ -44,9 +44,33 @@ final class MenuBarItemImageCache: ObservableObject {
         var c = Set<AnyCancellable>()
 
         if let appState {
+            // Items are displayed when the Ice Bar, search panel, or layout pane opens.
+            let navigationState = appState.navigationState
+            let itemsDisplayed = Publishers.Merge3(
+                navigationState.$isIceBarPresented.removeDuplicates().filter { $0 }.mapToVoid(),
+                navigationState.$isSearchPresented.removeDuplicates().filter { $0 }.mapToVoid(),
+                Publishers.CombineLatest3(
+                    navigationState.$isAppFrontmost,
+                    navigationState.$isSettingsPresented,
+                    navigationState.$settingsNavigationIdentifier
+                )
+                .map { $0 && $1 && $2 == .menuBarLayout }
+                .removeDuplicates()
+                .filter { $0 }
+                .mapToVoid()
+            )
+
             Publishers.Merge3(
-                // Update every 3 seconds at minimum.
-                Timer.publish(every: 3, on: .main, in: .default).autoconnect().mapToVoid(),
+                // Update every 3 seconds, but only for 30 seconds after items are displayed,
+                // as every capture leaks memory in WindowServer.
+                itemsDisplayed
+                    .map {
+                        Timer.publish(every: 3, on: .main, in: .default)
+                            .autoconnect()
+                            .prefix(10)
+                    }
+                    .switchToLatest()
+                    .mapToVoid(),
 
                 // Update when the active space or screen parameters change.
                 Publishers.Merge(

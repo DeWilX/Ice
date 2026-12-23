@@ -41,9 +41,9 @@ extension Predicates where Input == WindowInfo {
     /// for the given display.
     static func wallpaperWindow(for display: CGDirectDisplayID) -> NonThrowingPredicate {
         predicate { window in
-            // wallpaper window belongs to the Dock process
-            window.owningApplication?.bundleIdentifier == "com.apple.dock" &&
+            // wallpaper window belongs to the Dock process, or to WindowManager on macOS 27
             window.title?.hasPrefix("Wallpaper") == true &&
+            ["com.apple.dock", "com.apple.WindowManager"].contains(window.owningApplication?.bundleIdentifier) &&
             CGDisplayBounds(display).contains(window.frame)
         }
     }
