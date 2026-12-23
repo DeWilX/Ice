@@ -21,6 +21,9 @@ import ScreenCaptureKit
 /// Everything is resolved at runtime, so a macOS release that changes or
 /// removes the framework makes ``isAvailable`` return `false` instead of
 /// crashing.
+///
+/// The approach comes from Hidden Bar's `NativeVisibilityEngine` (MIT License,
+/// https://github.com/dwarvesf/hidden, see Acknowledgements).
 enum MenuBarClientCore {
     private static let frameworkPath = "/System/Library/PrivateFrameworks/MenuBarClientCore.framework/MenuBarClientCore"
 
