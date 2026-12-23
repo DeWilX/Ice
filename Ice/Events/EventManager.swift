@@ -18,6 +18,16 @@ final class EventManager {
     /// A Boolean value that indicates whether the user is dragging a menu bar item.
     private var isDraggingMenuBarItem = false
 
+    /// A Boolean value that indicates whether all sections are shown because the
+    /// user is about to drag a menu bar item.
+    private var isShowingSectionsForDrag = false
+
+    /// A task that shows the sections before a drag.
+    private var showForDragTask: Task<Void, Never>?
+
+    /// A task that hides the sections after a drag.
+    private var hideAfterDragTask: Task<Void, Never>?
+
     // MARK: Monitors
 
     /// Monitor for mouse down events.
@@ -32,6 +42,7 @@ final class EventManager {
             if NativeVisibilityManager.isEnabled, let location = MouseCursor.locationCoreGraphics {
                 appState?.menuBarManager.nativeVisibilityManager.handleLeftMouseDown(at: location)
             }
+            handleModifiersForDrag(event.modifierFlags)
             handleShowOnClick()
             handleSmartRehide(with: event)
         case .rightMouseDown:
@@ -63,7 +74,16 @@ final class EventManager {
     private(set) lazy var mouseMovedMonitor = UniversalEventMonitor(
         mask: .mouseMoved
     ) { [weak self] event in
+        self?.handleModifiersForDrag(event.modifierFlags)
         self?.handleShowOnHover()
+        return event
+    }
+
+    /// Monitor for modifier key events.
+    private(set) lazy var flagsChangedMonitor = UniversalEventMonitor(
+        mask: .flagsChanged
+    ) { [weak self] event in
+        self?.handleModifiersForDrag(event.modifierFlags)
         return event
     }
 
@@ -84,6 +104,7 @@ final class EventManager {
         mouseDraggedMonitor,
         mouseMovedMonitor,
         scrollWheelMonitor,
+        flagsChangedMonitor,
     ]
 
     // MARK: Initializers
@@ -321,7 +342,85 @@ extension EventManager {
             // The item may have been dropped in another section, so read the sections again.
             if NativeVisibilityManager.isEnabled {
                 appState.menuBarManager.nativeVisibilityManager.prepareLayout(afterChange: true)
+                if !NSEvent.modifierFlags.contains(.command) {
+                    hideSectionsAfterDrag()
+                }
             }
+        }
+    }
+
+    // MARK: Handle Modifiers For Drag
+
+    /// Shows all sections while the Command key is held inside the menu bar, so that
+    /// they're already there when the user starts dragging an item.
+    ///
+    /// On macOS 27, items that appear during a drag interrupt it.
+    private func handleModifiersForDrag(_ modifierFlags: NSEvent.ModifierFlags) {
+        guard NativeVisibilityManager.isEnabled else {
+            return
+        }
+
+        guard modifierFlags.intersection([.command, .control, .option, .shift]) == .command else {
+            if isShowingSectionsForDrag, !isDraggingMenuBarItem {
+                hideSectionsAfterDrag()
+            }
+            return
+        }
+
+        // The user may be about to drag another item.
+        hideAfterDragTask?.cancel()
+        hideAfterDragTask = nil
+
+        guard
+            let appState,
+            appState.settingsManager.advancedSettingsManager.showAllSectionsOnUserDrag,
+            !isShowingSectionsForDrag,
+            isMouseInsideMenuBar,
+            appState.menuBarManager.sections.contains(where: { $0.controlItem.state == .hideItems && $0.isEnabled })
+        else {
+            return
+        }
+        isShowingSectionsForDrag = true
+        showForDragTask = Task {
+            // The key may be part of a keyboard shortcut.
+            try? await Task.sleep(for: .milliseconds(100))
+            guard !Task.isCancelled else {
+                return
+            }
+            showAllSectionsForDrag()
+        }
+    }
+
+    /// Shows all items, including section dividers.
+    private func showAllSectionsForDrag() {
+        guard let appState else {
+            return
+        }
+        for section in appState.menuBarManager.sections {
+            // Setting either property lays out the menu bar again, so only do so if needed.
+            if section.controlItem.state != .showItems {
+                section.controlItem.state = .showItems
+            }
+            if section.controlItem.isSectionDivider, !section.controlItem.isVisible {
+                section.controlItem.isVisible = true
+            }
+        }
+    }
+
+    /// Hides the sections that were shown for a drag, once the menu bar has settled.
+    private func hideSectionsAfterDrag() {
+        guard isShowingSectionsForDrag, hideAfterDragTask == nil else {
+            return
+        }
+        showForDragTask?.cancel()
+        hideAfterDragTask = Task {
+            try? await Task.sleep(for: .milliseconds(800))
+            guard !Task.isCancelled else {
+                return
+            }
+            hideAfterDragTask = nil
+            isShowingSectionsForDrag = false
+            appState?.menuBarManager.section(withName: .hidden)?.hide()
         }
     }
 
@@ -330,6 +429,9 @@ extension EventManager {
     private func handleLeftMouseDragged(with event: NSEvent) {
         guard
             let appState,
+            // Only respond to the start of the drag, as laying out the menu bar during
+            // the drag interferes with it.
+            !isDraggingMenuBarItem,
             event.modifierFlags.contains(.command),
             isMouseInsideMenuBar
         else {
@@ -351,17 +453,7 @@ extension EventManager {
             return
         }
 
-        // Show all items, including section dividers.
-        for section in appState.menuBarManager.sections {
-            section.controlItem.state = .showItems
-            guard
-                section.controlItem.isSectionDivider,
-                !section.controlItem.isVisible
-            else {
-                continue
-            }
-            section.controlItem.isVisible = true
-        }
+        showAllSectionsForDrag()
     }
 
     // MARK: Handle Show On Hover

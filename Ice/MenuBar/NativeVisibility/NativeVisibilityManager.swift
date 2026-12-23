@@ -525,6 +525,8 @@ final class NativeVisibilityManager: ObservableObject {
                 !Task.isCancelled,
                 !isHiding,
                 !isSuspended,
+                // Items move out of the way while one is dragged.
+                NSEvent.pressedMouseButtons == 0,
                 AXIsProcessTrusted(),
                 let appState,
                 appState.menuBarManager.section(withName: .hidden)?.controlItem.state == .showItems
