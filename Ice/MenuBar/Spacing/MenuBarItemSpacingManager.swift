@@ -28,7 +28,7 @@ final class MenuBarItemSpacingManager {
         let failedApps: [String]
 
         var errorDescription: String? {
-            "The following applications failed to quit and were not restarted:\n" + failedApps.joined(separator: "\n")
+            "The following applications could not be restarted:\n" + failedApps.joined(separator: "\n")
         }
 
         var recoverySuggestion: String? {
@@ -109,9 +109,18 @@ final class MenuBarItemSpacingManager {
         }
     }
 
+    /// Returns the running app with the given bundle identifier.
+    ///
+    /// An app stays in the list of running apps for a moment after it terminates.
+    private nonisolated func runningApp(with bundleIdentifier: String) -> NSRunningApplication? {
+        NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier).first { app in
+            !app.isTerminated && kill(app.processIdentifier, 0) == 0
+        }
+    }
+
     /// Asynchronously launches the app at the given URL.
     private nonisolated func launchApp(at applicationURL: URL, bundleIdentifier: String) async throws {
-        if let app = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == bundleIdentifier }) {
+        if let app = runningApp(with: bundleIdentifier) {
             Logger.spacing.debug("Application \"\(logString(for: app))\" is already open, so skipping launch")
             return
         }
@@ -134,11 +143,26 @@ final class MenuBarItemSpacingManager {
         }
         try await signalAppToQuit(app)
         if app.isTerminated {
-            if url.path.hasPrefix("/System/") {
-                // The system usually relaunches its own apps.
-                try? await Task.sleep(for: .seconds(2))
+            guard !url.path.hasPrefix("/System/Library/") else {
+                // The system relaunches its own agents, which don't expect to be
+                // launched by anything else.
+                return
             }
-            try await launchApp(at: url, bundleIdentifier: bundleIdentifier)
+            // Launching can fail while the system is still cleaning up after the app.
+            var launchError: Error?
+            for _ in 0..<5 {
+                do {
+                    try await launchApp(at: url, bundleIdentifier: bundleIdentifier)
+                    launchError = nil
+                } catch {
+                    launchError = error
+                }
+                try? await Task.sleep(for: .seconds(1))
+                if runningApp(with: bundleIdentifier) != nil {
+                    return
+                }
+            }
+            throw launchError ?? RelaunchError()
         } else {
             throw RelaunchError()
         }
