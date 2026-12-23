@@ -24,7 +24,8 @@ struct AboutSettingsPane: View {
     }
 
     private var issuesURL: URL {
-        contributeURL.appendingPathComponent("issues")
+        // swiftlint:disable:next force_unwrapping
+        URL(string: "https://github.com/DeWilX/Ice/issues")!
     }
 
     private var donateURL: URL {

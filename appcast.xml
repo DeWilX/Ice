@@ -4,10 +4,10 @@
     <channel>
         <title>Ice (DeWilX fork)</title>
         <item>
-            <title>0.11.12.1</title>
+            <title>0.11.12.2</title>
             <link>https://github.com/DeWilX/Ice/releases/latest</link>
-            <sparkle:version>1118</sparkle:version>
-            <sparkle:shortVersionString>0.11.12.1</sparkle:shortVersionString>
+            <sparkle:version>1119</sparkle:version>
+            <sparkle:shortVersionString>0.11.12.2</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
             <sparkle:informationalUpdate/>
         </item>
