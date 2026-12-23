@@ -206,7 +206,7 @@ final class NativeVisibilityManager: ObservableObject {
     /// passed on to it.
     private var isPassingClockClick = false
 
-    private struct InventoryItem {
+    private struct InventoryItem: Equatable {
         let bundleIdentifier: String
         let frame: CGRect
     }
@@ -218,6 +218,10 @@ final class NativeVisibilityManager: ObservableObject {
     /// A Boolean value that indicates whether items are hidden using macOS's
     /// menu bar switches instead of a restriction.
     private var isUsingSwitches = false
+
+    /// A Boolean value that indicates whether every item is shown regardless of
+    /// the section states, e.g. while apps are relaunched.
+    private var isSuspended = false
 
     /// A Boolean value that indicates whether items are hidden.
     private var isHiding: Bool {
@@ -283,6 +287,20 @@ final class NativeVisibilityManager: ObservableObject {
             }
             .store(in: &cancellables)
 
+        // MenuBarAgent doesn't notice changes to the switches after Control Center
+        // relaunches, so relaunch it as well.
+        NSWorkspace.shared.publisher(for: \.runningApplications)
+            .compactMap { $0.first { $0.bundleIdentifier == "com.apple.controlcenter" }?.processIdentifier }
+            .removeDuplicates()
+            .dropFirst()
+            .debounce(for: 1, scheduler: DispatchQueue.main)
+            .sink { [weak self] _ in
+                if self?.appState?.settingsManager.advancedSettingsManager.usesMenuBarSwitches == true {
+                    self?.restartMenuBar()
+                }
+            }
+            .store(in: &cancellables)
+
         // Each restriction allows the apps that were running when it was made,
         // so an app launched later would be hidden wherever its items are. The
         // workspace's launch notification isn't posted for agent apps, which
@@ -296,6 +314,13 @@ final class NativeVisibilityManager: ObservableObject {
             .sink { [weak self] change in
                 guard let self, isHiding else {
                     return
+                }
+                if isUsingSwitches {
+                    // An item created while its app is turned off may never be drawn, so
+                    // turn on apps that quit, and hide them again once their items appear.
+                    for bundleIdentifier in change.previous.subtracting(change.current) {
+                        layout?.sections[bundleIdentifier] = nil
+                    }
                 }
                 update()
                 classifyLaunchedApps(change.current.subtracting(change.previous))
@@ -324,6 +349,11 @@ final class NativeVisibilityManager: ObservableObject {
         }
 
         let alwaysHiddenEnabled = appState.settingsManager.advancedSettingsManager.enableAlwaysHiddenSection
+
+        guard !isSuspended else {
+            releaseAssertion()
+            return
+        }
 
         let hiddenSections: Set<MenuBarSection.Name>
         if hiddenSection.controlItem.state == .hideItems {
@@ -377,8 +407,9 @@ final class NativeVisibilityManager: ObservableObject {
         }
         Task { [weak self] in
             var pending = launched
-            // An app's item may take a while to appear after launch.
-            for delay in [0.5, 1, 2, 4, 8] {
+            // An app's item may take a while to appear after launch, especially
+            // during login.
+            for delay in [0.5, 1, 2, 4, 8, 15, 30] {
                 try? await Task.sleep(for: .seconds(delay))
                 guard
                     let self,
@@ -400,11 +431,13 @@ final class NativeVisibilityManager: ObservableObject {
                 }
                 let target = Self.captureTarget(for: appState.menuBarManager.section(withName: .hidden)?.controlItem.window?.screen)
                 let (inventory, images) = await Task.detached(priority: .userInitiated) {
-                    let inventory = Self.inventory(of: apps)
-                    return (inventory, await Self.captureImages(of: inventory, target: target))
+                    await Self.capturedInventory(of: apps, target: target)
                 }.value
-                let launchedRecords = Self.records(for: inventory, images: images, scale: target?.scale ?? 1)
-                    .filter { $0.frame.minX >= 0 && pending.contains($0.bundleIdentifier) }
+                guard isHiding else {
+                    return
+                }
+                let launchedRecords = records(for: inventory, images: images, scale: target?.scale ?? 1)
+                    .filter { pending.contains($0.bundleIdentifier) }
                 self.itemRecords.removeAll { record in launchedRecords.contains { $0.bundleIdentifier == record.bundleIdentifier } }
                 self.itemRecords.append(contentsOf: launchedRecords)
                 var changed = false
@@ -493,8 +526,7 @@ final class NativeVisibilityManager: ObservableObject {
         let captureTarget = Self.captureTarget(for: appState.menuBarManager.section(withName: .hidden)?.controlItem.window?.screen)
 
         Task.detached(priority: .userInitiated) {
-            let inventory = Self.inventory(of: apps)
-            let images = await Self.captureImages(of: inventory, target: captureTarget)
+            let (inventory, images) = await Self.capturedInventory(of: apps, target: captureTarget)
             await MainActor.run { [weak self] in
                 guard let self, generation == self.generation else {
                     return
@@ -517,10 +549,19 @@ final class NativeVisibilityManager: ObservableObject {
                     """
                 )
                 self.layout = layout
-                self.itemRecords = Self.records(for: inventory, images: images, scale: captureTarget?.scale ?? 1)
+                self.itemRecords = records(for: inventory, images: images, scale: captureTarget?.scale ?? 1)
+                let isFirstRead = !hasReadLayout
                 hasReadLayout = true
                 lastWarning = nil
                 body(layout)
+                if isFirstRead {
+                    // Apps that launched shortly before Ice, e.g. during login, may not
+                    // have items yet.
+                    let recentApps = NSWorkspace.shared.runningApplications.filter { app in
+                        app.launchDate.map { $0.timeIntervalSinceNow > -60 } ?? false
+                    }
+                    classifyLaunchedApps(Set(recentApps.compactMap(\.bundleIdentifier)).subtracting(layout.sections.keys))
+                }
             }
         }
     }
@@ -594,6 +635,45 @@ final class NativeVisibilityManager: ObservableObject {
     /// as of the most recent layout read.
     func bundleIdentifiers(in section: MenuBarSection.Name) -> [String] {
         layout?.bundles(in: [section]) ?? []
+    }
+
+    // MARK: Relaunching
+
+    /// Performs an operation that relaunches the apps with menu bar items, showing
+    /// every item until it's done.
+    ///
+    /// Items are shown so that relaunched apps create theirs while they're allowed,
+    /// and so that their positions can be read afterwards.
+    func relaunchApps(_ operation: ([NSRunningApplication]) async throws -> Void) async throws {
+        let bundleIdentifiers = Set(itemRecords.map(\.bundleIdentifier))
+        let apps = NSWorkspace.shared.runningApplications.filter { app in
+            app != .current && app.bundleIdentifier.map(bundleIdentifiers.contains) ?? false
+        }
+        isSuspended = true
+        update()
+        defer {
+            Task {
+                // Give the relaunched apps some time to create their items.
+                try? await Task.sleep(for: .seconds(3))
+                isSuspended = false
+                update()
+                classifyLaunchedApps(bundleIdentifiers)
+            }
+        }
+        try await operation(apps)
+    }
+
+    /// Restarts the process that draws the menu bar, which makes macOS draw items
+    /// that went missing.
+    func restartMenuBar() {
+        MenuBarSwitches.restartAgent()
+        Task {
+            // Restrictions don't outlive the process, so apply the current one again.
+            try? await Task.sleep(for: .seconds(2))
+            if isHiding {
+                update()
+            }
+        }
     }
 
     // MARK: Clock
@@ -840,14 +920,58 @@ final class NativeVisibilityManager: ObservableObject {
         }
     }
 
-    private static func records(for inventory: [InventoryItem], images: [CGImage?], scale: CGFloat) -> [ItemRecord] {
+    /// Returns the items of the given apps, along with their images.
+    ///
+    /// The menu bar moves items around for a moment after any change, so the items'
+    /// frames are compared before and after the capture. Items that moved in between
+    /// don't get an image, as it could show part of another item.
+    private nonisolated static func capturedInventory(
+        of apps: [(pid: pid_t, bundleIdentifier: String)],
+        target: CaptureTarget?
+    ) async -> ([InventoryItem], [CGImage?]) {
+        var inventory = inventory(of: apps)
+        guard target != nil, inventory.contains(where: { $0.frame.minX >= 0 }) else {
+            return (inventory, inventory.map { _ in nil })
+        }
+        let owners = Set(inventory.map(\.bundleIdentifier))
+        let owningApps = apps.filter { owners.contains($0.bundleIdentifier) }
+
+        for attempt in 0..<3 {
+            let images = await captureImages(of: inventory, target: target)
+            let newInventory = Self.inventory(of: owningApps)
+            let isLastAttempt = attempt == 2
+            if newInventory == inventory || isLastAttempt {
+                return (newInventory, newInventory.map { item in
+                    inventory.firstIndex(of: item).flatMap { images[$0] }
+                })
+            }
+            inventory = newInventory
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return (inventory, inventory.map { _ in nil })
+    }
+
+    /// Creates records for the given items. An item without an image keeps the last
+    /// one it had.
+    private func records(for inventory: [InventoryItem], images: [CGImage?], scale: CGFloat) -> [ItemRecord] {
         var records = [ItemRecord]()
         let indexed = zip(inventory, images).sorted { $0.0.frame.minX < $1.0.frame.minX }
         var counts = [String: Int]()
         for (item, image) in indexed where item.frame.minX >= 0 {
             let index = counts[item.bundleIdentifier, default: 0]
             counts[item.bundleIdentifier] = index + 1
-            records.append(ItemRecord(bundleIdentifier: item.bundleIdentifier, frame: item.frame, index: index, image: image, scale: scale))
+            let previous = image == nil
+                ? itemRecords.first { $0.bundleIdentifier == item.bundleIdentifier && $0.index == index }
+                : nil
+            records.append(
+                ItemRecord(
+                    bundleIdentifier: item.bundleIdentifier,
+                    frame: item.frame,
+                    index: index,
+                    image: image ?? previous?.image,
+                    scale: previous?.scale ?? scale
+                )
+            )
         }
         return records
     }

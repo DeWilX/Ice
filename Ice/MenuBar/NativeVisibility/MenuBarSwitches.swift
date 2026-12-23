@@ -66,6 +66,9 @@ enum MenuBarSwitches {
         list.set(true, for: turningOn)
         if !turningOff.isEmpty || !turningOn.isEmpty {
             try Storage.write(list)
+            if missesChanges {
+                restartAgent()
+            }
         }
         recorded.subtract(turningOn)
 
@@ -83,6 +86,46 @@ enum MenuBarSwitches {
             // The record is kept, so the next attempt can restore the apps.
             Logger.menuBarSwitches.error("Failed to restore menu bar switches: \(error.localizedDescription)")
         }
+    }
+
+    /// Restarts the process that draws the menu bar. The system relaunches it.
+    static func restartAgent() {
+        // It doesn't respond to a regular request to quit.
+        for app in NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.MenuBarAgent") {
+            Logger.menuBarSwitches.info("Restarting MenuBarAgent")
+            kill(app.processIdentifier, SIGTERM)
+        }
+    }
+
+    /// A Boolean value that indicates whether `MenuBarAgent` no longer notices changes
+    /// to the switches.
+    ///
+    /// That's the case once Control Center has relaunched, until `MenuBarAgent` does too.
+    /// Both launch around the same time during login, so allow for some difference.
+    private static var missesChanges: Bool {
+        guard
+            let agentLaunch = launchTime(ofApp: "com.apple.MenuBarAgent"),
+            let controlCenterLaunch = launchTime(ofApp: "com.apple.controlcenter")
+        else {
+            return false
+        }
+        return controlCenterLaunch - agentLaunch > 60
+    }
+
+    /// Returns the time at which the given app launched, in seconds.
+    ///
+    /// `NSRunningApplication` doesn't know the launch date of system agents.
+    private static func launchTime(ofApp bundleIdentifier: String) -> Int? {
+        guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier).first else {
+            return nil
+        }
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        var name = [CTL_KERN, KERN_PROC, KERN_PROC_PID, app.processIdentifier]
+        guard sysctl(&name, UInt32(name.count), &info, &size, nil, 0) == 0, size > 0 else {
+            return nil
+        }
+        return info.kp_proc.p_starttime.tv_sec
     }
 
     /// Returns the identifier of the switch for the given app.

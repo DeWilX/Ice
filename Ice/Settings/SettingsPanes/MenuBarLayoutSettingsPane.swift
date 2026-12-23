@@ -82,6 +82,17 @@ struct MenuBarLayoutSettingsPane: View {
                     }
                 }
             }
+
+            IceSection {
+                IceLabeledContent {
+                    Button("Restart Menu Bar") {
+                        appState.menuBarManager.nativeVisibilityManager.restartMenuBar()
+                    }
+                } label: {
+                    Text("Missing items?")
+                }
+                .annotation("macOS sometimes stops drawing an item. Restarting the menu bar brings it back without closing any apps.")
+            }
         }
     }
 

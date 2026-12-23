@@ -37,7 +37,7 @@ final class MenuBarItemSpacingManager {
     }
 
     /// Delay before force terminating an app.
-    private let forceTerminateDelay = 1
+    private let forceTerminateDelay = 5
 
     /// The offset to apply to the default spacing and padding.
     /// Does not take effect until ``applyOffset()`` is called.
@@ -134,6 +134,10 @@ final class MenuBarItemSpacingManager {
         }
         try await signalAppToQuit(app)
         if app.isTerminated {
+            if url.path.hasPrefix("/System/") {
+                // The system usually relaunches its own apps.
+                try? await Task.sleep(for: .seconds(2))
+            }
             try await launchApp(at: url, bundleIdentifier: bundleIdentifier)
         } else {
             throw RelaunchError()
@@ -142,8 +146,9 @@ final class MenuBarItemSpacingManager {
 
     /// Applies the current ``offset``.
     ///
-    /// - Note: Calling this restarts all apps with a menu bar item.
-    func applyOffset() async throws {
+    /// - Parameter apps: The apps to restart. Pass `nil` to restart all apps with a
+    ///   menu bar item.
+    func applyOffset(relaunching apps: [NSRunningApplication]? = nil) async throws {
         if offset == 0 {
             try await removeValue(forKey: .spacing)
             try await removeValue(forKey: .padding)
@@ -154,8 +159,11 @@ final class MenuBarItemSpacingManager {
 
         try? await Task.sleep(for: .milliseconds(100))
 
-        let items = MenuBarItem.getMenuBarItems(onScreenOnly: false, activeSpaceOnly: true)
-        let pids = Set(items.map { $0.ownerPID })
+        let pids = if let apps {
+            Set(apps.map { $0.processIdentifier })
+        } else {
+            Set(MenuBarItem.getMenuBarItems(onScreenOnly: false, activeSpaceOnly: true).map { $0.ownerPID })
+        }
 
         var failedApps = [String]()
 
@@ -166,7 +174,7 @@ final class MenuBarItemSpacingManager {
                     app.bundleIdentifier != "com.apple.controlcenter", // ControlCenter handles its own relaunch, so skip it.
                     app != .current
                 else {
-                    break
+                    continue
                 }
                 group.addTask { @MainActor in
                     do {
@@ -193,7 +201,11 @@ final class MenuBarItemSpacingManager {
 
         try? await Task.sleep(for: .milliseconds(100))
 
-        if let app = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.controlcenter").first {
+        // On macOS 27, Control Center doesn't draw menu bar items.
+        if
+            !NativeVisibilityManager.isEnabled,
+            let app = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.controlcenter").first
+        {
             do {
                 try await signalAppToQuit(app)
             } catch {

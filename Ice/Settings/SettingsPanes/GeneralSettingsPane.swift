@@ -334,7 +334,13 @@ struct GeneralSettingsPane: View {
         manager.itemSpacingOffset = tempItemSpacingOffset
         Task {
             do {
-                try await appState.spacingManager.applyOffset()
+                if NativeVisibilityManager.isEnabled {
+                    try await appState.menuBarManager.nativeVisibilityManager.relaunchApps { apps in
+                        try await appState.spacingManager.applyOffset(relaunching: apps)
+                    }
+                } else {
+                    try await appState.spacingManager.applyOffset()
+                }
             } catch {
                 let alert = NSAlert(error: error)
                 alert.runModal()
