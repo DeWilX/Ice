@@ -18,6 +18,13 @@ final class EventManager {
     /// A Boolean value that indicates whether the user is dragging a menu bar item.
     private var isDraggingMenuBarItem = false
 
+    /// A Boolean value that indicates whether a menu bar item is being dragged right now.
+    ///
+    /// Checks the mouse button too, in case the end of the drag was missed.
+    var isDragInProgress: Bool {
+        isDraggingMenuBarItem && NSEvent.pressedMouseButtons != 0
+    }
+
     /// A Boolean value that indicates whether all sections are shown because the
     /// user is about to drag a menu bar item.
     private var isShowingSectionsForDrag = false

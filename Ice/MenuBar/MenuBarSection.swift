@@ -196,6 +196,18 @@ final class MenuBarSection {
         else {
             return
         }
+        guard !appState.eventManager.isDragInProgress else {
+            // Hiding items would interrupt the drag, so try again once it ends.
+            Logger.menuBarSection.info("Not hiding items during a drag")
+            Task {
+                while appState.eventManager.isDragInProgress {
+                    try? await Task.sleep(for: .milliseconds(250))
+                }
+                try? await Task.sleep(for: .milliseconds(800))
+                hide()
+            }
+            return
+        }
         iceBarPanel?.close()
         switch name {
         case _ where useIceBar:
