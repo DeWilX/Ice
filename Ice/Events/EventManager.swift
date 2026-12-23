@@ -15,6 +15,9 @@ final class EventManager {
     /// Storage for internal observers.
     private var cancellables = Set<AnyCancellable>()
 
+    /// A Boolean value that indicates whether the user is dragging a menu bar item.
+    private var isDraggingMenuBarItem = false
+
     // MARK: Monitors
 
     /// Monitor for mouse down events.
@@ -308,10 +311,18 @@ extension EventManager {
     // MARK: Handle Left Mouse Up
 
     private func handleLeftMouseUp() {
-        guard let appearanceManager = appState?.appearanceManager else {
+        guard let appState else {
             return
         }
-        appearanceManager.setIsDraggingMenuBarItem(false)
+        appState.appearanceManager.setIsDraggingMenuBarItem(false)
+
+        if isDraggingMenuBarItem {
+            isDraggingMenuBarItem = false
+            // The item may have been dropped in another section, so read the sections again.
+            if NativeVisibilityManager.isEnabled {
+                appState.menuBarManager.nativeVisibilityManager.prepareLayout()
+            }
+        }
     }
 
     // MARK: Handle Left Mouse Dragged
@@ -327,6 +338,13 @@ extension EventManager {
 
         // Notify each overlay panel that a menu bar item is being dragged.
         appState.appearanceManager.setIsDraggingMenuBarItem(true)
+
+        isDraggingMenuBarItem = true
+
+        // Items move out of the way while dragging.
+        if NativeVisibilityManager.isEnabled {
+            appState.menuBarManager.nativeVisibilityManager.prepareLayout()
+        }
 
         // Don't continue if the setting to show the sections is disabled.
         guard appState.settingsManager.advancedSettingsManager.showAllSectionsOnUserDrag else {
