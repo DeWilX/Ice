@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Updates are informational: Ice shows that a new version exists and opens its release page. -->
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+    <channel>
+        <title>Ice (DeWilX fork)</title>
+        <item>
+            <title>0.11.12.1</title>
+            <link>https://github.com/DeWilX/Ice/releases/latest</link>
+            <sparkle:version>1118</sparkle:version>
+            <sparkle:shortVersionString>0.11.12.1</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <sparkle:informationalUpdate/>
+        </item>
+    </channel>
+</rss>

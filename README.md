@@ -7,7 +7,7 @@ Ice is a powerful menu bar management tool. While its primary function is hiding
 
 ![Banner](https://github.com/user-attachments/assets/4423085c-4e4b-4f3d-ad0f-90a217c03470)
 
-[![Download](https://img.shields.io/badge/download-latest-brightgreen?style=flat-square)](https://github.com/jordanbaird/Ice/releases/latest)
+[![Download](https://img.shields.io/badge/download-latest-brightgreen?style=flat-square)](https://github.com/DeWilX/Ice/releases/latest)
 ![Platform](https://img.shields.io/badge/platform-macOS-blue?style=flat-square)
 ![Requirements](https://img.shields.io/badge/requirements-macOS%2014%2B-fa4e49?style=flat-square)
 [![Sponsor](https://img.shields.io/badge/Sponsor%20%E2%9D%A4%EF%B8%8F-8A2BE2?style=flat-square)](https://github.com/sponsors/jordanbaird)
@@ -15,7 +15,7 @@ Ice is a powerful menu bar management tool. While its primary function is hiding
 [![License](https://img.shields.io/github/license/jordanbaird/Ice?style=flat-square)](LICENSE)
 
 > [!NOTE]
-> Ice is currently in active development. Some features have not yet been implemented. Download the latest release [here](https://github.com/jordanbaird/Ice/releases/latest) and see the roadmap below for upcoming features.
+> Ice is currently in active development. Some features have not yet been implemented. Download the latest release [here](https://github.com/DeWilX/Ice/releases/latest) and see the roadmap below for upcoming features.
 
 <a href="https://www.buymeacoffee.com/jordanbaird" target="_blank">
     <img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me A Coffee" style="height: 60px !important;width: 217px !important;">
@@ -23,17 +23,27 @@ Ice is a powerful menu bar management tool. While its primary function is hiding
 
 ## Install
 
-### Manual Installation
+This is a fork of [jordanbaird/Ice](https://github.com/jordanbaird/Ice) with support for macOS 27. It needs macOS 14 or later.
 
-Download the "Ice.zip" file from the [latest release](https://github.com/jordanbaird/Ice/releases/latest) and move the unzipped app into your `Applications` folder.
+### Quick install
 
-### Homebrew
-
-Install Ice using the following command:
+Paste this into Terminal. It installs Ice, or updates it if you already have it:
 
 ```sh
-brew install --cask jordanbaird-ice
+curl -fsSL https://raw.githubusercontent.com/DeWilX/Ice/main/install.sh | bash
 ```
+
+### Manual installation
+
+1. Download "Ice.zip" from the [latest release](https://github.com/DeWilX/Ice/releases/latest) and move the unzipped app into your `Applications` folder.
+2. Open Ice. This fork is not notarized by Apple, so macOS blocks it the first time.
+3. Go to **System Settings > Privacy & Security**, scroll down and click **Open Anyway**.
+
+### Good to know
+
+- If you used the original Ice, macOS asks for its permissions again, because this fork is signed by a different developer.
+- `brew install --cask jordanbaird-ice` installs the original Ice, not this fork.
+- Ice tells you when this fork has a new version. To update, run the install command again.
 
 ## Features/Roadmap
 
