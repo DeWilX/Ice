@@ -166,6 +166,10 @@ final class MenuBarItemManager: ObservableObject {
 
     /// Sets up the manager.
     func performSetup() {
+        // On macOS 27, menu bar items don't have windows to manage.
+        guard !NativeVisibilityManager.isEnabled else {
+            return
+        }
         configureCancellables()
     }
 

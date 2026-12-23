@@ -168,6 +168,7 @@ final class MenuBarOverlayPanel: NSPanel {
             let displayID = owningScreen.displayID
             updateTaskContext.setTask(for: .applicationMenuFrame, timeout: .seconds(10)) {
                 var hasDoneInitialUpdate = false
+                var initialDelay = Duration.milliseconds(16)
                 while true {
                     try Task.checkCancellation()
                     guard
@@ -177,12 +178,16 @@ final class MenuBarOverlayPanel: NSPanel {
                         if hasDoneInitialUpdate {
                             try await Task.sleep(for: .seconds(1))
                         } else {
-                            try await Task.sleep(for: .milliseconds(1))
+                            // Reading the frame is expensive, so wait longer every time.
+                            try await Task.sleep(for: initialDelay)
+                            initialDelay = min(initialDelay * 2, .milliseconds(250))
                         }
                         continue
                     }
                     self.insertUpdateFlag(.applicationMenuFrame)
                     hasDoneInitialUpdate = true
+                    // The update may be rejected, so don't try again right away.
+                    try await Task.sleep(for: .milliseconds(250))
                 }
             }
             Task {

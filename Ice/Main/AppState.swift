@@ -179,6 +179,10 @@ final class AppState: ObservableObject {
 
     /// Sets up the app state.
     func performSetup() {
+        // Setting the timeout for the system-wide element applies to all elements. The
+        // default of six seconds would let an unresponsive app block Ice.
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1)
+
         configureCancellables()
         permissionsManager.stopAllChecks()
         menuBarManager.performSetup()
